@@ -1,0 +1,86 @@
+# Embedding and reranker models are downloaded at image build time (the containers run offline),
+# so changing them in .env requires `docker compose build`. Unset = defaults from the code.
+x-app-build: &app-build
+  context: .
+  args:
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+    RERANKER_MODEL: ${RERANKER_MODEL:-}
+
+services:
+  db:
+    # PostgreSQL 17 with the pgvector extension preinstalled; version pinned for reproducibility.
+    image: pgvector/pgvector:0.8.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Loopback only: lets `npm run migrate` / `npm run dev` reach the database from the host
+      # without exposing it to the network. Host port is configurable in case 5432 is taken.
+      - '127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    # One-shot job: applies SQL migrations, then exits. The app waits for it to succeed.
+    build: *app-build
+    image: secure-knowledge-assistant:local
+    command: ['node', 'dist/database/migrate.js']
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+
+  ingest:
+    # One-shot job: indexes ./sample_docs (mounted read-only) into the database, then exits.
+    build: *app-build
+    image: secure-knowledge-assistant:local
+    command: ['node', 'dist/ingestion/cli.js']
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      DOCS_DIR: /app/sample_docs
+      CHUNKING_STRATEGY: ${CHUNKING_STRATEGY:-subsection}
+    volumes:
+      - ./sample_docs:/app/sample_docs:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: 'no'
+
+  app:
+    build: *app-build
+    image: secure-knowledge-assistant:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_FAST_MODEL: ${CLAUDE_FAST_MODEL:-}
+      RATE_LIMIT_PER_IP_PER_MINUTE: ${RATE_LIMIT_PER_IP_PER_MINUTE:-}
+      RATE_LIMIT_PER_KEY_PER_MINUTE: ${RATE_LIMIT_PER_KEY_PER_MINUTE:-}
+      # Host names /mcp answers to. Add your public host name when serving remotely.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      RETRIEVAL_CANDIDATES: ${RETRIEVAL_CANDIDATES:-}
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-}
+      RETRIEVAL_MIN_SCORE: ${RETRIEVAL_MIN_SCORE:-}
+    ports:
+      # Loopback only: the API is for this machine (and Claude Desktop on it). Not the network.
+      # Host port is configurable in case 3000 is taken.
+      - '127.0.0.1:${APP_HOST_PORT:-3000}:3000'
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

@@ -1,0 +1,20 @@
+node_modules
+dist
+coverage
+.cache
+.DS_Store
+*.log
+
+# Editor and OS files
+.idea
+.vscode
+
+# Secrets: only .env.example (placeholders) is ever committed.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# The assessment brief is not part of the deliverable. Remove this line if you want it published.
+*.docx

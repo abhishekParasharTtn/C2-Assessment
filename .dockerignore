@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.git
+.DS_Store
+.env
+.env.*
+!.env.example
+tests
+*.docx
+test_questions_all.md

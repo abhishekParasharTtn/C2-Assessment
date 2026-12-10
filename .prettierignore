@@ -1,0 +1,8 @@
+dist
+node_modules
+coverage
+package-lock.json
+# Dataset and assessment inputs are not ours to reformat.
+sample_docs
+test_questions_all.md
+reports/
